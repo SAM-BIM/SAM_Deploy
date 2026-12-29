@@ -1,0 +1,189 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Full-stack Release/installer build, driven by .github/workflows/installer.yml. See
+     BuildAll_Debug.csproj for the full-stack Debug build, BuildRevit_Debug.csproj for the
+     Revit/Revit UI Debug helper, and BuildAlls_v4 for the configurable local developer build. -->
+<Project ToolsVersion="12.0"
+         DefaultTargets="RestoreCleanRebuild"
+         xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+
+  <ItemGroup>
+    <!-- Core solutions -->
+    <Solution Include="SAM\SAM.sln">
+      <Properties>Configuration=Release;Platform=Any CPU</Properties>
+    </Solution>
+    <Solution Include="SAM_Psychrometrics\SAM_Psychrometrics.sln">
+      <Properties>Configuration=Release;Platform=Any CPU</Properties>
+    </Solution>
+    <Solution Include="SAM_Mollier\SAM_Mollier.sln">
+      <Properties>Configuration=Release;Platform=Any CPU</Properties>
+    </Solution>
+    <Solution Include="SAM_Systems\SAM_Systems.sln">
+      <Properties>Configuration=Release;Platform=Any CPU</Properties>
+    </Solution>
+    <Solution Include="SAM_Windows\SAM_Windows.sln">
+      <Properties>Configuration=Release;Platform=Any CPU</Properties>
+    </Solution>
+    <Solution Include="SAM_IFC\SAM_IFC.sln">
+      <Properties>Configuration=Release;Platform=Any CPU</Properties>
+    </Solution>
+
+    <!-- Optional modules (skip if submodule not present) -->
+    <Solution Include="SAM_Acoustic\SAM_Acoustic.sln" Condition="Exists('SAM_Acoustic\SAM_Acoustic.sln')">
+      <Properties>Configuration=Release;Platform=Any CPU</Properties>
+    </Solution>
+
+    <Solution Include="SAM_BHom\SAM_BHom.sln">
+      <Properties>Configuration=Release;Platform=Any CPU</Properties>
+    </Solution>
+    <Solution Include="SAM_gbXML\SAM_gbXML.sln">
+      <Properties>Configuration=Release;Platform=Any CPU</Properties>
+    </Solution>
+    <Solution Include="SAM_GEM\SAM_GEM.sln">
+      <Properties>Configuration=Release;Platform=Any CPU</Properties>
+    </Solution>
+    <Solution Include="SAM_LadybugTools\SAM_LadybugTools.sln">
+      <Properties>Configuration=Release;Platform=Any CPU</Properties>
+    </Solution>
+    <Solution Include="SAM_Solver\SAM_Solver.sln">
+      <Properties>Configuration=Release;Platform=Any CPU</Properties>
+    </Solution>
+    <!-- OCCT engine: managed assemblies + Grasshopper components. References SAM\build\*.dll and,
+         since the Q4 panel solver, SAM_Solver\build\SAM.Geometry.Solver*.dll, so it must build after SAM and
+         SAM_Solver (its only other consumer, SAM_Revit_UI, is built later by installer.yml). The native SAM.Occt.Native.dll + OpenCASCADE runtime are
+         produced separately (see installer.yml "OCCT native" steps), not by this .sln.
+         SAM_OCCT_SKIP_NATIVE_BUILD=true is set on this entry so EVERY caller of this project
+         (installer.yml, local dev) skips the OCCT Grasshopper project's
+         pre-build native step, which needs the OCCT SDK/vcpkg and otherwise fails. -->
+    <Solution Include="SAM_OCCT\SAM_OCCT.sln" Condition="Exists('SAM_OCCT\SAM_OCCT.sln')">
+      <Properties>Configuration=Release;Platform=Any CPU;SAM_OCCT_SKIP_NATIVE_BUILD=true</Properties>
+    </Solution>
+    <Solution Include="SAM_SolarCalculator\SAM_SolarCalculator.sln">
+      <Properties>Configuration=Release;Platform=Any CPU</Properties>
+    </Solution>
+    <!-- Must precede SAM_Tas and SAM_OpenStudio: both benchmark producers reference
+         SAM_Validation\build\SAM.Analytical.Benchmark.dll by HintPath, and their projects DO build in
+         Release|Any CPU, so without this the installer build fails CS0234. Same slot as
+         BuildAlls_v4.csproj uses locally. Needs only SAM and SAM_Mollier, both already above. -->
+    <Solution Include="SAM_Validation\SAM_Validation.sln">
+      <Properties>Configuration=Release;Platform=Any CPU</Properties>
+    </Solution>
+    <Solution Include="SAM_Tas\SAM_Tas.sln">
+      <Properties>Configuration=Release;Platform=Any CPU</Properties>
+    </Solution>
+    <Solution Include="SAM_Tas_Grasshopper\SAM_Tas_Grasshopper.sln">
+      <Properties>Configuration=Release;Platform=Any CPU</Properties>
+    </Solution>
+    <Solution Include="SAM_Excel\SAM_Excel.sln">
+      <Properties>Configuration=Release;Platform=Any CPU</Properties>
+    </Solution>
+    <Solution Include="SAM_SQLite\SAM_SQLite.sln">
+      <Properties>Configuration=Release;Platform=Any CPU</Properties>
+    </Solution>
+    <Solution Include="SAM_OpenStudio\SAM_OpenStudio.sln">
+      <Properties>Configuration=Release;Platform=x64</Properties>
+    </Solution>
+    <Solution Include="SAM_Origin\SAM_Origin.sln" Condition="Exists('SAM_Origin\SAM_Origin.sln')">
+      <Properties>Configuration=Release;Platform=Any CPU</Properties>
+    </Solution>
+    <Solution Include="SAM_Multitasker\SAM_Multitasker.sln">
+      <Properties>Configuration=Release;Platform=Any CPU</Properties>
+    </Solution>
+
+    <!-- Revit core only, 2025/2026. Host entry UI repos are rebuilt explicitly in installer.yml.
+         There is deliberately NO Release2027 entry here - do not add one the same way. SAM_Revit's
+         core projects (SAM.Analytical.Revit etc) are referenced from SAM_Revit_UI via
+         ProjectReference, not a prebuilt DLL HintPath, so installer.yml's later
+         "Rebuild SAM_Revit_UI 2027" step already transitively rebuilds them at Release2027 -
+         confirmed in the run that added Revit 2027 support (SAM.Analytical.Revit rebuilt 5 times
+         across the workflow: 2 explicit here for 2025/2026, 3 transitive via SAM_Revit_UI for
+         2025/2026/2027). A third entry here would be pure redundant work for zero functional gain.
+
+         It would also be actively dangerous: this project's Restore and Rebuild targets each run
+         as ONE global MSBuild-task batch over every @(Solution) item (see below), invoked as two
+         SEPARATE msbuild command-line calls from installer.yml. obj\project.assets.json is one file
+         per project, not one per configuration - restoring Release2025 then Release2026 then
+         Release2027 in the same Restore pass would leave it holding only the last restore's target
+         framework. 2025/2026 share net8.0-windows so that was always invisible; Release2027 is
+         net10.0-windows, so the later Rebuild pass would then fail Release2025/2026 with
+         NETSDK1005 ("doesn't have a target for net8.0-windows") for a project this file never
+         touched a moment before. The Grasshopper.Revit projects are unaffected either way - they
+         have no 2027 configuration (RhinoInside.Revit has no 2027 build yet), so their 2027
+         ActiveCfg maps to 2026 with no Build.0 and a Release2027 solution build already skips them. -->
+    <Solution Include="SAM_Revit\SAM_Revit.sln">
+      <Properties>Configuration=Release2025;Platform=Any CPU</Properties>
+    </Solution>
+    <Solution Include="SAM_Revit\SAM_Revit.sln">
+      <Properties>Configuration=Release2026;Platform=Any CPU</Properties>
+    </Solution>
+
+    <!-- Desktop UI only. SAM_Rhino_UI and SAM_Revit_UI are rebuilt explicitly in installer.yml -->
+    <Solution Include="SAM_UI\SAM_UI.sln">
+      <Properties>Configuration=Release;Platform=Any CPU</Properties>
+    </Solution>
+  </ItemGroup>
+
+  <PropertyGroup>
+    <Configuration Condition=" '$(Configuration)' == '' ">Release</Configuration>
+    <Platform      Condition=" '$(Platform)' == '' ">Any CPU</Platform>
+
+    <!-- Make CI strict, but allow known package-compat warnings -->
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <WarningsNotAsErrors>$(WarningsNotAsErrors);NU1701</WarningsNotAsErrors>
+
+    <WindowsRefPath>$(MSBuildThisFileDirectory)SAM_Windows\build</WindowsRefPath>
+
+    <CommonCIProps>
+      UseSharedCompilation=false;
+      RunPostBuildEvent=OnOutputUpdated;
+      ReferencePath=$(WindowsRefPath);
+      TreatWarningsAsErrors=true;
+      WarningsNotAsErrors=NU1701;
+      SAMVersion=$(SAMVersion);
+      InformationalVersion=$(InformationalVersion);
+      SAMSourceRevision=$(SAMSourceRevision)
+    </CommonCIProps>
+  </PropertyGroup>
+
+  <!-- The Condition on %(Solution.Identity) batches the MSBuild task per solution entry, so the entries are
+       built one at a time in the order listed above. Batching on %(Solution.Properties) alone grouped them by
+       that value: every Release|Any CPU solution, SAM_UI included, was built before SAM_OpenStudio
+       (Release|x64), whose x64 native output SAM_UI's build requires (SAM_UI#229).
+       Each batch still passes the item itself, so its Properties metadata is what the MSBuild task applies,
+       exactly as before; note that item Properties metadata takes precedence over the task's Properties
+       parameter, so CommonCIProps does not reach the solutions (CI stamping comes from the SAMVersion /
+       InformationalVersion / SAMSourceRevision environment variables). Changing that is out of S06's scope. -->
+  <Target Name="Clean">
+    <MSBuild Projects="@(Solution)"
+             Condition="'%(Solution.Identity)' != ''"
+             BuildInParallel="false"
+             Targets="Clean"
+             Properties="%(Solution.Properties);$(CommonCIProps)" />
+  </Target>
+
+  <Target Name="Build">
+    <MSBuild Projects="@(Solution)"
+             Condition="'%(Solution.Identity)' != ''"
+             BuildInParallel="false"
+             Targets="Build"
+             Properties="%(Solution.Properties);$(CommonCIProps)" />
+  </Target>
+
+  <Target Name="Rebuild">
+    <MSBuild Projects="@(Solution)"
+             Condition="'%(Solution.Identity)' != ''"
+             BuildInParallel="false"
+             Targets="Rebuild"
+             Properties="%(Solution.Properties);$(CommonCIProps)" />
+  </Target>
+
+  <Target Name="Restore">
+    <MSBuild Projects="@(Solution)"
+             Condition="'%(Solution.Identity)' != ''"
+             BuildInParallel="false"
+             Targets="Restore"
+             Properties="%(Solution.Properties);$(CommonCIProps)" />
+  </Target>
+
+  <Target Name="RestoreCleanRebuild"
+          DependsOnTargets="Restore;Clean;Rebuild" />
+</Project>

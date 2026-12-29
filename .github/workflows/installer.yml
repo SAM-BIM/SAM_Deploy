@@ -23,6 +23,15 @@ jobs:
       version: ${{ steps.ver.outputs.version }}
     permissions:
       contents: read
+      # Required ONLY so a corrupt OCCT cache entry can be deleted before it
+      # is re-saved (GitHub cache entries are immutable per key+scope - see
+      # the "Cache OpenCASCADE SDK" step below). The delete this job can issue
+      # is pinned to the exact OCCT key AND to ${{ github.ref }} - i.e. this
+      # run's OWN branch scope. It can never match master's scope or another
+      # branch's, so it cannot remove or mask a shared cache entry; repairing
+      # the shared master-scoped entry is occt-cache-warm.yml's job (SAM_Deploy
+      # PR #28), not this workflow's.
+      actions: write
     env:
       STRICT_UNCLASSIFIED_DRIFT: 'false'
       # SAM.Geometry.Grasshopper.OCCT has a BeforeTargets="Build" step that runs
@@ -52,7 +61,6 @@ jobs:
         run: |
           $paths = @(
             (Join-Path $env:APPDATA 'SAM'),
-            (Join-Path $env:APPDATA 'McNeel\Rhinoceros\packages\7.0\SAM'),
             (Join-Path $env:APPDATA 'McNeel\Rhinoceros\packages\8.0\SAM'),
             (Join-Path $env:APPDATA 'McNeel\Rhinoceros\packages\9.0\SAM')
           )
@@ -140,10 +148,16 @@ jobs:
           "SAMSourceRevision=$sha" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "informationalversion=$infoVer" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
 
-      - name: Setup .NET 8
+      # Revit 2025 and 2026 target net8.0-windows; Revit 2027 targets net10.0-windows
+      # (RevitAPI 27.0.4.0 binds System.Runtime 10.0.0.0, so a net8 target fails CS1705).
+      # Both SDKs are installed side by side - the 2027 configurations cannot build without
+      # the .NET 10 SDK, and everything else still needs 8.
+      - name: Setup .NET 8 and .NET 10
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '8.x'
+          dotnet-version: |
+            8.x
+            10.x
 
       - name: Setup MSBuild
         uses: microsoft/setup-msbuild@v2
@@ -169,40 +183,68 @@ jobs:
       # (NativeAvailable == false / SAM_OCCT_NATIVE_MISSING) until the engine is
       # present.
       # -----------------------------------------------------------------------
-      # Key kept BYTE-FOR-BYTE identical to occt-cache-warm.yml's (this same
-      # branch's PR) and to installer.yml's on sow/2026-Q3 (PR #27), so a cache
-      # the warmer saves in the master scope is actually found by this step -
-      # review finding (chatgpt-codex-connector): these must match or this
-      # workflow silently never benefits from the warmed cache.
+      # Key = SDK identity (OCCT_SDK_TAG, same var the download step below falls
+      # back to) + runner OS + arch + an explicit cache-schema version. No commit
+      # SHA, branch name or run number, so the SAME cache is reused by every
+      # branch that can read it - see occt-cache-warm.yml (SAM_Deploy PR #28)
+      # for why a branch's *first* run can still miss.
       #
-      # 'Windows' is spelled out rather than using ${{ runner.os }} so the three
-      # copies of this key can be compared as literal text; runs-on is
-      # windows-2022, for which runner.os is always exactly 'Windows'.
+      # 'Windows' is spelled out rather than using ${{ runner.os }} so this key
+      # and the two copies of it on master (installer.yml + occt-cache-warm.yml)
+      # can be compared as literal text by an audit. runs-on is windows-2022,
+      # for which runner.os is always exactly 'Windows'.
       #
-      # SCOPE NOTE: this PR deliberately changes only the key here. The fuller
-      # hardening (split restore/save, three-marker validation, corrupt-entry
-      # deletion, hit/miss logging) lives in sow/2026-Q3 via PR #27 and reaches
-      # master at the next quarterly promotion. Until then this step keeps the
-      # older single-marker check, so if it ever runs on master against a
-      # corrupt entry it will not self-repair - run "Warm OCCT SDK cache
-      # (default branch)", which does, and which is the only workflow that
-      # writes this key on master today.
+      # Deliberately NO restore-keys: a prefix fallback that doesn't include the
+      # schema token would let a future v1 -> v2 schema bump restore the old v1
+      # contents (still marker-complete, so the validation step below accepts
+      # it), skip the download meant to invalidate v1, and then save that same
+      # stale content back out under the new v2 key - permanently poisoning the
+      # new schema with old data. A schema bump must always cold-miss and
+      # re-download; the primary key alone (which DOES change on a schema bump)
+      # is what makes that happen.
+      # RESTORE ONLY (not the combined actions/cache@v4). The combined action
+      # registers a post-job save that it SKIPS whenever the primary key hits
+      # exactly - so if a restored entry is corrupt, this job could repair
+      # C:\OCCT locally and the fix would still never be written back (GitHub
+      # cache entries are immutable per key+scope; a save under an existing
+      # key is silently declined). Splitting restore from save is what lets
+      # the "Build OCCT native engine" step below decide for itself whether a
+      # save is needed, and lets it delete a corrupt entry first when one is.
       - name: Cache OpenCASCADE SDK
-        uses: actions/cache@v4
+        id: occt-cache
+        uses: actions/cache/restore@v4
         with:
           path: C:\OCCT
           key: ${{ vars.OCCT_SDK_TAG || 'occt-sdk-8.0.0-vc14-64' }}-Windows-x64-v1
 
+      - name: Report OCCT SDK cache status
+        shell: pwsh
+        run: |
+          $hit = '${{ steps.occt-cache.outputs.cache-hit }}'
+          if ($hit -eq 'true') {
+            Write-Host "OCCT SDK cache: HIT on primary key."
+          } else {
+            Write-Host "OCCT SDK cache: MISS - no cache restored, next step will download cold."
+          }
+
       - name: Build OCCT native engine (prebuilt OCCT SDK)
+        id: occt-build
         shell: pwsh
         env:
           OCCT_SDK_URL: ${{ secrets.OCCT_SDK_URL }}
           OCCT_SDK_REPO: ${{ vars.OCCT_SDK_REPO || 'SAM-BIM/SAM_OCCT' }}
           OCCT_SDK_TAG: ${{ vars.OCCT_SDK_TAG || 'occt-sdk-8.0.0-vc14-64' }}
           OCCT_SDK_ASSET: ${{ vars.OCCT_SDK_ASSET || 'opencascade-8.0.0-vc14-64-combined.zip' }}
-          GH_TOKEN: ${{ secrets.SUBMODULES_PAT }}
+          OCCT_SDK_GH_TOKEN: ${{ secrets.SUBMODULES_PAT }}
+          OCCT_CACHE_KEY: ${{ steps.occt-cache.outputs.cache-primary-key }}
+          OCCT_CACHE_HIT: ${{ steps.occt-cache.outputs.cache-hit }}
+          CACHE_ADMIN_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = 'Stop'
+
+          # Default: nothing downloaded, nothing to save. Every early exit
+          # below must confirm this before returning.
+          "sdk-changed=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
           $repo   = Join-Path (Get-Location) 'SAM_OCCT'
           if (-not (Test-Path $repo)) {
@@ -211,9 +253,49 @@ jobs:
           }
 
           $sdkRoot = 'C:\OCCT'
-          $incProbe = Get-ChildItem -Path $sdkRoot -Recurse -Filter 'gp_Pnt.hxx' -ErrorAction SilentlyContinue | Select-Object -First 1
 
-          if (-not $incProbe) {
+          # A restored cache is only trustworthy if all three load-bearing
+          # markers are present (a partial/corrupt cache entry, or one from an
+          # incompatible SDK layout, must not be silently treated as good).
+          function Test-OcctSdk([string]$root) {
+            $inc = Get-ChildItem -Path $root -Recurse -Filter 'gp_Pnt.hxx'  -ErrorAction SilentlyContinue | Select-Object -First 1
+            $lib = Get-ChildItem -Path $root -Recurse -Filter 'TKernel.lib' -ErrorAction SilentlyContinue | Select-Object -First 1
+            $bin = Get-ChildItem -Path $root -Recurse -Filter 'TKernel.dll' -ErrorAction SilentlyContinue | Select-Object -First 1
+            [pscustomobject]@{ Valid = [bool]($inc -and $lib -and $bin); Inc = $inc; Lib = $lib; Bin = $bin }
+          }
+
+          $probe = Test-OcctSdk $sdkRoot
+
+          if ($probe.Valid) {
+            Write-Host "Restored OCCT SDK at $sdkRoot validated (gp_Pnt.hxx, TKernel.lib, TKernel.dll all present) - skipping download, nothing to save."
+          }
+          else {
+            if ($env:OCCT_CACHE_HIT -eq 'true') {
+              # The exact key hit but the content is corrupt. GitHub cache
+              # entries are immutable per (key, scope): saving under this
+              # same key later would silently no-op and the corrupt entry
+              # would remain authoritative for this branch's own scope
+              # forever. Delete it first - scoped to the exact key AND
+              # github.ref (this run's OWN branch), so it can never touch
+              # master's scope or another branch's. If the hit came from an
+              # INHERITED scope (e.g. master) rather than this branch's own,
+              # this delete is a harmless no-op there; repairing a shared
+              # inherited entry is occt-cache-warm.yml's job, not this one's
+              # - the save below still succeeds in that case because this
+              # branch's OWN scope has no entry yet to conflict with it.
+              Write-Host "::warning::Restored OCCT SDK at $sdkRoot is INVALID (missing one of gp_Pnt.hxx / TKernel.lib / TKernel.dll) despite an exact cache-key hit. Deleting any entry for key '$($env:OCCT_CACHE_KEY)' in this branch's own scope ($($env:GITHUB_REF)) so a repaired SDK can be saved under the same key."
+              $env:GH_TOKEN = $env:CACHE_ADMIN_TOKEN
+              & gh cache delete $env:OCCT_CACHE_KEY --ref $env:GITHUB_REF --repo $env:GITHUB_REPOSITORY
+              if ($LASTEXITCODE -ne 0) {
+                Write-Host "::warning::No cache entry for key '$($env:OCCT_CACHE_KEY)' found in this branch's own scope ($($env:GITHUB_REF)) - the corrupt copy was inherited from another scope (e.g. master) and cannot be repaired from here. Continuing with a local redownload; run 'Warm OCCT SDK cache (default branch)' to repair the shared master-scoped entry."
+              }
+            }
+
+            if (Test-Path $sdkRoot) {
+              Write-Host "Removing incomplete local $sdkRoot before re-downloading."
+              Remove-Item $sdkRoot -Recurse -Force
+            }
+
             $zip = Join-Path $env:RUNNER_TEMP 'occt-sdk.zip'
             New-Item -ItemType Directory -Force -Path $sdkRoot | Out-Null
 
@@ -221,8 +303,9 @@ jobs:
               Write-Host "Downloading OpenCASCADE SDK from OCCT_SDK_URL ..."
               Invoke-WebRequest -Uri $env:OCCT_SDK_URL -OutFile $zip
             }
-            elseif (-not [string]::IsNullOrWhiteSpace($env:GH_TOKEN)) {
+            elseif (-not [string]::IsNullOrWhiteSpace($env:OCCT_SDK_GH_TOKEN)) {
               Write-Host "Downloading OpenCASCADE SDK release asset '$($env:OCCT_SDK_ASSET)' from $($env:OCCT_SDK_REPO)@$($env:OCCT_SDK_TAG) ..."
+              $env:GH_TOKEN = $env:OCCT_SDK_GH_TOKEN
               & gh release download $env:OCCT_SDK_TAG --repo $env:OCCT_SDK_REPO --pattern $env:OCCT_SDK_ASSET --output $zip --clobber
               if ($LASTEXITCODE -ne 0) { throw "gh release download failed (check the release tag/asset name and that SUBMODULES_PAT can read $($env:OCCT_SDK_REPO))." }
             }
@@ -235,18 +318,17 @@ jobs:
             Write-Host "Extracting SDK to $sdkRoot ..."
             Expand-Archive -Path $zip -DestinationPath $sdkRoot -Force
             Remove-Item $zip -Force
-            $incProbe = Get-ChildItem -Path $sdkRoot -Recurse -Filter 'gp_Pnt.hxx' -ErrorAction SilentlyContinue | Select-Object -First 1
-            if (-not $incProbe) { throw "OCCT SDK downloaded but gp_Pnt.hxx not found under $sdkRoot — check the zip layout." }
+            $probe = Test-OcctSdk $sdkRoot
+            if (-not $probe.Valid) { throw "OCCT SDK downloaded but gp_Pnt.hxx/TKernel.lib/TKernel.dll not all found under $sdkRoot — check the zip layout." }
+
+            Write-Host "OCCT SDK downloaded and validated at $sdkRoot - will be saved under key '$($env:OCCT_CACHE_KEY)'."
+            "sdk-changed=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           }
 
           # Discover SDK layout (robust to the exact folder name in the zip).
-          $incDir = $incProbe.Directory.FullName
-          $libProbe = Get-ChildItem -Path $sdkRoot -Recurse -Filter 'TKernel.lib' -ErrorAction SilentlyContinue | Select-Object -First 1
-          $binProbe = Get-ChildItem -Path $sdkRoot -Recurse -Filter 'TKernel.dll' -ErrorAction SilentlyContinue | Select-Object -First 1
-          if (-not $libProbe) { throw "TKernel.lib not found under $sdkRoot." }
-          if (-not $binProbe) { throw "TKernel.dll not found under $sdkRoot." }
-          $libDir = $libProbe.Directory.FullName
-          $binDir = $binProbe.Directory.FullName
+          $incDir = $probe.Inc.Directory.FullName
+          $libDir = $probe.Lib.Directory.FullName
+          $binDir = $probe.Bin.Directory.FullName
           Write-Host "OCCT inc: $incDir"
           Write-Host "OCCT lib: $libDir"
           Write-Host "OCCT bin: $binDir"
@@ -395,6 +477,48 @@ jobs:
           $tpCount = (Get-ChildItem -Path $outDir -Filter '*.dll' | Measure-Object).Count - $tkCount
           Write-Host "OCCT native engine deployed: SAM.Occt.Native.dll + $tkCount TK*.dll + $tpCount third-party DLLs ($($pkgDirs.Count) pkgs, $licCount licence files) into $samDir"
 
+      # Only runs when the step above actually downloaded something new
+      # (cold miss, or a corrupt entry it deleted from its own branch scope).
+      # Saving on the valid-hit path would just waste time compressing ~200MB
+      # to be told the key already exists. always() so a save still happens
+      # even if a LATER step in this job fails - matching what the combined
+      # actions/cache@v4 action's post-job save hook used to do, and making
+      # sure a good SDK download isn't thrown away just because, say, the
+      # subsequent .NET build failed for an unrelated reason.
+      - name: Save OCCT SDK cache
+        if: always() && steps.occt-build.outputs.sdk-changed == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: C:\OCCT
+          key: ${{ steps.occt-cache.outputs.cache-primary-key }}
+
+      # actions/cache/save swallows its own failures (a reserveCache 409 is
+      # logged, not thrown), so a green save step is NOT evidence the entry
+      # exists. Ask the API. Reports only - never fails the build, because
+      # producing the installer does not depend on the cache being written;
+      # the warmer (occt-cache-warm.yml), whose only purpose IS the cache,
+      # does fail in the equivalent situation.
+      - name: Report OCCT SDK cache outcome
+        if: always() && steps.occt-build.outputs.sdk-changed == 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OCCT_CACHE_KEY: ${{ steps.occt-cache.outputs.cache-primary-key }}
+        run: |
+          $entries = & gh cache list --key $env:OCCT_CACHE_KEY --ref $env:GITHUB_REF --repo $env:GITHUB_REPOSITORY --json key,ref,sizeInBytes 2>$null | ConvertFrom-Json
+          # --key is a PREFIX filter, so match the exact key ourselves.
+          $mine = @($entries | Where-Object { $_.key -eq $env:OCCT_CACHE_KEY -and $_.ref -eq $env:GITHUB_REF })
+
+          if ($mine.Count -gt 0) {
+            Write-Host "OCCT SDK cache: saved under key '$($env:OCCT_CACHE_KEY)' in this branch's scope ($($env:GITHUB_REF)), $([math]::Round($mine[0].sizeInBytes / 1MB, 1)) MB. Subsequent runs on this branch will restore it."
+          } else {
+            Write-Host "::warning::OCCT SDK cache was NOT written for key '$($env:OCCT_CACHE_KEY)' in $($env:GITHUB_REF). This run's build is unaffected, but the next run on this branch will download the SDK cold again."
+          }
+
+          if ($env:GITHUB_REF -ne 'refs/heads/master') {
+            Write-Host "Note: this workflow only ever writes its OWN branch scope. New branches inherit the master-scoped entry, which only 'Warm OCCT SDK cache (default branch)' maintains."
+          }
+
       - name: Restore (single node)
         shell: pwsh
         env:
@@ -402,7 +526,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           msbuild `
-            '.\BuildAll_Release_net.csproj' `
+            '.\BuildAll_Release.csproj' `
             '/t:Restore' `
             '/m:1' '/nr:false' '/v:m' `
             '/p:Configuration=Release' `
@@ -415,7 +539,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           msbuild `
-            '.\BuildAll_Release_net.csproj' `
+            '.\BuildAll_Release.csproj' `
             '/t:Rebuild' `
             '/m:1' '/nr:false' '/v:m' `
             '/p:Configuration=Release' `
@@ -479,43 +603,14 @@ jobs:
             '/p:Configuration=Release' `
             '/p:UseSharedCompilation=false'
 
-      - name: Restore SAM_Revit_UI 2025
-        shell: pwsh
-        env:
-          MSBUILDDISABLENODEREUSE: '1'
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $sln = 'SAM_Revit_UI\SAM_Revit_UI.sln'
-          if (-not (Test-Path $sln)) {
-            Write-Host "WARN: $sln not found; skipping SAM_Revit_UI restore."
-            return
-          }
-
-          msbuild `
-            $sln `
-            '/t:Restore' `
-            '/m:1' '/nr:false' '/v:m' `
-            '/p:Configuration=Release2025' `
-            '/p:UseSharedCompilation=false'
-
-      - name: Restore SAM_Revit_UI 2026
-        shell: pwsh
-        env:
-          MSBUILDDISABLENODEREUSE: '1'
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $sln = 'SAM_Revit_UI\SAM_Revit_UI.sln'
-          if (-not (Test-Path $sln)) {
-            Write-Host "WARN: $sln not found; skipping SAM_Revit_UI restore."
-            return
-          }
-
-          msbuild `
-            $sln `
-            '/t:Restore' `
-            '/m:1' '/nr:false' '/v:m' `
-            '/p:Configuration=Release2026' `
-            '/p:UseSharedCompilation=false'
+      # NOTE: SAM_Revit_UI is NOT restored here, per Revit year, ahead of the rebuilds.
+      # obj\project.assets.json is one file per project, not one per configuration, so
+      # restoring 2025 then 2026 then 2027 in a row leaves it holding only the LAST
+      # restore's target framework. While every year was net8.0-windows that was
+      # invisible; Revit 2027 restores net10.0-windows, so the Release2025 rebuild would
+      # then fail NETSDK1005 ("doesn't have a target for net8.0-windows") even though
+      # nothing about 2025 changed. Each year's restore is folded into that same year's
+      # rebuild step below instead.
 
       - name: Rebuild SAM_Rhino_UI (with post-build)
         shell: pwsh
@@ -549,6 +644,15 @@ jobs:
             return
           }
 
+          # Restore immediately before this year's rebuild, not batched with the other
+          # years - see the note above the SAM_Rhino_UI rebuild step.
+          msbuild `
+            $sln `
+            '/t:Restore' `
+            '/m:1' '/nr:false' '/v:m' `
+            '/p:Configuration=Release2025' `
+            '/p:UseSharedCompilation=false'
+
           msbuild `
             $sln `
             '/t:Rebuild' `
@@ -556,6 +660,12 @@ jobs:
             '/p:Configuration=Release2025' `
             '/p:UseSharedCompilation=false' `
             '/p:RunPostBuildEvent=OnOutputUpdated'
+
+      - name: Snapshot Revit 2025 outputs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & "$env:GITHUB_WORKSPACE\.github\scripts\snapshot-revit-build.ps1" -Year '2025'
 
       - name: Rebuild SAM_Revit_UI 2026 (with post-build)
         shell: pwsh
@@ -571,11 +681,57 @@ jobs:
 
           msbuild `
             $sln `
+            '/t:Restore' `
+            '/m:1' '/nr:false' '/v:m' `
+            '/p:Configuration=Release2026' `
+            '/p:UseSharedCompilation=false'
+
+          msbuild `
+            $sln `
             '/t:Rebuild' `
             '/m:1' '/nr:false' '/v:m' `
             '/p:Configuration=Release2026' `
             '/p:UseSharedCompilation=false' `
             '/p:RunPostBuildEvent=OnOutputUpdated'
+
+      - name: Snapshot Revit 2026 outputs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & "$env:GITHUB_WORKSPACE\.github\scripts\snapshot-revit-build.ps1" -Year '2026'
+
+      - name: Rebuild SAM_Revit_UI 2027 (with post-build)
+        shell: pwsh
+        env:
+          MSBUILDDISABLENODEREUSE: '1'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sln = 'SAM_Revit_UI\SAM_Revit_UI.sln'
+          if (-not (Test-Path $sln)) {
+            Write-Host "WARN: $sln not found; skipping SAM_Revit_UI rebuild."
+            return
+          }
+
+          msbuild `
+            $sln `
+            '/t:Restore' `
+            '/m:1' '/nr:false' '/v:m' `
+            '/p:Configuration=Release2027' `
+            '/p:UseSharedCompilation=false'
+
+          msbuild `
+            $sln `
+            '/t:Rebuild' `
+            '/m:1' '/nr:false' '/v:m' `
+            '/p:Configuration=Release2027' `
+            '/p:UseSharedCompilation=false' `
+            '/p:RunPostBuildEvent=OnOutputUpdated'
+
+      - name: Snapshot Revit 2027 outputs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & "$env:GITHUB_WORKSPACE\.github\scripts\snapshot-revit-build.ps1" -Year '2027'
 
       # -----------------------------------------------------------------------
       # STAGING: build a curated payload that matches the older working pipeline
@@ -693,7 +849,13 @@ jobs:
 
           # Overlay Revit-specific outputs only. Do NOT seed year folders with all root DLLs.
           $revitYears = @('2025','2026','2027')
+          # _revitsnap holds one folder per Revit year, captured right after that year was
+          # rebuilt. It is listed first and carries the highest weight below, because
+          # SAM_Revit\build and SAM_Revit_UI\build are a SINGLE shared directory that each
+          # Release20xx rebuild overwrites - files taken straight from there carry no year in
+          # their path, match no year, and would be published to all three.
           $revitRoots = @(
+            (Join-Path $root '_revitsnap'),
             (Join-Path $root 'SAM_Revit'),
             (Join-Path $root 'SAM_Revit_UI')
           )
@@ -719,7 +881,8 @@ jobs:
                 if ($targets.Count -eq 0) { $targets = $revitYears }
 
                 $w = 0
-                if ($f.FullName -match '\\build\\') { $w = 2 }
+                if ($f.FullName -match '\\_revitsnap\\') { $w = 3 }
+                elseif ($f.FullName -match '\\build\\') { $w = 2 }
                 elseif ($f.FullName -match '\\bin\\') { $w = 1 }
 
                 foreach ($year in $targets) {
@@ -741,9 +904,11 @@ jobs:
               Copy-Item $kvp.Value.File.FullName (Join-Path $targetDir $kvp.Key) -Force
             }
 
-            # Explicitly overlay SAM_Revit_UI shared build output. This is where
-            # SAM.Revit.UI.dll and SAM.Core.Revit.UI.dll are expected to come from.
-            Copy-IfExists (Join-Path $root 'SAM_Revit_UI\build') $targetDir
+            # No overlay from the shared SAM_Revit_UI\build folder: it holds only the LAST
+            # rebuilt configuration (Release2027 = net10), so copying it into every year
+            # folder would poison the net8 payloads for 2025/2026. SAM.Revit.UI.dll and
+            # SAM.Core.Revit.UI.dll already come from the per-year _revitsnap snapshots above
+            # (weight 3), and the loader check below fails loudly if one is missing.
 
             Get-ChildItem -Path $targetDir -File -Filter *.dll -ErrorAction SilentlyContinue |
               Where-Object { $_.Name -match 'Grasshopper' } |
@@ -796,54 +961,111 @@ jobs:
             Where-Object { $_.Name -notmatch 'Grasshopper' } |
             Remove-Item -Force -ErrorAction SilentlyContinue
 
-          # Rhino UI Yak-style package -> build\SAM_Rhino_UI\1.0.0\*
-          $yakRoot       = Join-Path $stage 'SAM_Rhino_UI'
-          $yakVersion    = '1.0.0'
-          $yakVersionDir = Join-Path $yakRoot $yakVersion
-          New-Item -ItemType Directory -Force -Path $yakVersionDir | Out-Null
+          # Rhino UI Yak-style package -> build\SAM_Rhino_UI\{manifest.txt,1.0.0\*}
+          #
+          # SAM_Rhino_UI is a single net8 RhinoCommon-based plugin whose PostBuild
+          # deploys identically to the Rhino 8 and Rhino 9 package folders. Rhino 7
+          # support was removed, so packages\7.0\SAM is never populated and must not
+          # be used as a staging source (doing so silently produced an empty payload
+          # and empty Rhino 8/9 install folders). The Rhino 8 package root is the
+          # canonical source; Rhino 9 is verified to be an identical copy below.
+          $yakRoot      = Join-Path $stage 'SAM_Rhino_UI'
+          $yakVersion   = '1.0.0'
+          $rhino8Root   = Join-Path $env:APPDATA 'McNeel\Rhinoceros\packages\8.0\SAM'
+          $rhino9Root   = Join-Path $env:APPDATA 'McNeel\Rhinoceros\packages\9.0\SAM'
+          $rhino8VerDir = Join-Path $rhino8Root $yakVersion
+          $rhino9VerDir = Join-Path $rhino9Root $yakVersion
 
-          # Makes tagged releases fail if Rhino payload is missing
-          $rhinoPackageSource = Join-Path $env:APPDATA 'McNeel\Rhinoceros\packages\7.0\SAM\1.0.0'
+          # Fatal on every run (branch or tag): a branch installer artifact with an
+          # empty Rhino package is not a valid build output.
+          if (-not (Test-Path $rhino8VerDir)) {
+            throw "Rhino 8 package output not found at $rhino8VerDir. SAM_Rhino_UI must build and deploy to the Rhino 8 package folder before staging."
+          }
+          if (-not (Test-Path $rhino9VerDir)) {
+            throw "Rhino 9 package output not found at $rhino9VerDir. SAM_Rhino_UI must build and deploy to the Rhino 9 package folder before staging."
+          }
 
-          if (-not (Test-Path $rhinoPackageSource)) {
-            $msg = "No Rhino output directory found at $rhinoPackageSource"
-
-            # Fail for tagged releases so we never publish an installer without Rhino payload
-            if ($env:GITHUB_REF -like 'refs/tags/*') {
-              throw $msg
+          # Compare Rhino 8 vs Rhino 9 outputs by relative path + hash before trusting
+          # either as canonical. Both come from the same build, so they must match.
+          function Get-RelativeFileHashMap([string]$root) {
+            $map = @{}
+            Get-ChildItem -Path $root -Recurse -File | ForEach-Object {
+              $rel = $_.FullName.Substring($root.Length).TrimStart('\')
+              $map[$rel] = (Get-FileHash -Path $_.FullName -Algorithm SHA256).Hash
             }
-
-            Write-Warning $msg
-          }
-          else {
-            Write-Host "Staging Rhino payload from $rhinoPackageSource -> $yakVersionDir"
-            Copy-Item "$rhinoPackageSource\*" $yakVersionDir -Recurse -Force
+            return $map
           }
 
-          $manifestPath = Join-Path $yakRoot 'manifest.txt'
-          Set-Content -Path $manifestPath -Value $yakVersion -Encoding ascii
+          $rhino8Map = Get-RelativeFileHashMap $rhino8VerDir
+          $rhino9Map = Get-RelativeFileHashMap $rhino9VerDir
+          $allRelPaths = @($rhino8Map.Keys) + @($rhino9Map.Keys) | Sort-Object -Unique
+
+          $diffs = @()
+          foreach ($rel in $allRelPaths) {
+            $h8 = $rhino8Map[$rel]
+            $h9 = $rhino9Map[$rel]
+            if ($h8 -ne $h9) {
+              $diffs += [pscustomobject]@{ RelativePath = $rel; Rhino8 = $h8; Rhino9 = $h9 }
+            }
+          }
+
+          if ($diffs.Count -gt 0) {
+            Write-Host "Rhino 8 vs Rhino 9 package contents differ:"
+            $diffs | ForEach-Object {
+              Write-Host ("  {0}: rhino8={1} rhino9={2}" -f $_.RelativePath, $_.Rhino8, $_.Rhino9)
+            }
+            throw "Rhino 8 and Rhino 9 package outputs are expected to be identical (same net8 RhinoCommon plugin) but $($diffs.Count) file(s) differ. Refusing to silently pick one - see diffs above."
+          }
+          Write-Host "Rhino 8 / Rhino 9 package comparison: $($allRelPaths.Count) file(s) checked, all identical."
+
+          # Stage the complete Rhino 8 package root (manifest.txt + version dir), not
+          # just the contents of 1.0.0, so the manifest travels with the installer.
+          if (Test-Path $yakRoot) { Remove-Item $yakRoot -Recurse -Force }
+          New-Item -ItemType Directory -Force -Path $yakRoot | Out-Null
+          Write-Host "Staging Rhino payload from $rhino8Root -> $yakRoot"
+          Copy-Item "$rhino8Root\*" $yakRoot -Recurse -Force
+
+          $yakVersionDir = Join-Path $yakRoot $yakVersion
+          $manifestPath  = Join-Path $yakRoot 'manifest.txt'
+
+          if (-not (Test-Path $manifestPath)) {
+            throw "Rhino package manifest.txt not found at $manifestPath after staging from $rhino8Root."
+          }
+          $manifestSelectedVersion = (Get-Content -Path $manifestPath -Raw).Trim()
+          if ($manifestSelectedVersion -ne $yakVersion) {
+            throw "Rhino package manifest.txt selects '$manifestSelectedVersion', expected '$yakVersion'."
+          }
+
+          if (-not (Test-Path $yakVersionDir)) {
+            throw "Rhino package version directory not found at $yakVersionDir after staging."
+          }
 
           $stagedRhinoFiles = @(Get-ChildItem -Path $yakVersionDir -Recurse -File -ErrorAction SilentlyContinue)
-          $stagedRhp        = @($stagedRhinoFiles | Where-Object { $_.Extension -ieq '.rhp' })
-
           if ($stagedRhinoFiles.Count -eq 0) {
-            $msg = "Rhino package staging folder is empty: $yakVersionDir"
-
-            if ($env:GITHUB_REF -like 'refs/tags/*') {
-              throw $msg
-            }
-
-            Write-Warning $msg
+            throw "Rhino package staging folder is empty: $yakVersionDir"
           }
 
-          if ($stagedRhp.Count -eq 0) {
-            $msg = "No .rhp files staged for Rhino package. Source checked: $rhinoPackageSource"
-
-            if ($env:GITHUB_REF -like 'refs/tags/*') {
-              throw $msg
+          $requiredRhp = @('SAM.Analytical.Rhino.UI.rhp', 'SAM.Analytical.Rhino.Solver.UI.rhp')
+          foreach ($rhp in $requiredRhp) {
+            if (-not ($stagedRhinoFiles | Where-Object { $_.Name -ieq $rhp })) {
+              throw "Required Rhino plugin '$rhp' not found in staged package: $yakVersionDir"
             }
+          }
 
-            Write-Warning $msg
+          $stdole = $stagedRhinoFiles | Where-Object { $_.Name -ieq 'stdole.dll' }
+          if ($stdole) {
+            throw "stdole.dll must not be packaged with SAM_Rhino_UI (breaks the Rhino 8/9 .NET compatibility check) - found at $($stdole.FullName)"
+          }
+
+          Write-Host "Rhino package staging assertions:"
+          Write-Host "  manifest.txt         : OK (selects $manifestSelectedVersion)"
+          Write-Host "  $yakVersionDir : OK ($($stagedRhinoFiles.Count) file(s))"
+          foreach ($rhp in $requiredRhp) { Write-Host "  $rhp : OK" }
+          Write-Host "  stdole.dll            : absent (OK)"
+          Write-Host "  Rhino 7 staging path  : not used (OK) - single canonical root shared by 8.0 and 9.0"
+          Write-Host "Staged Rhino package inventory:"
+          $stagedRhinoFiles | Sort-Object FullName | ForEach-Object {
+            Write-Host "    $($_.FullName.Substring($yakRoot.Length).TrimStart('\'))"
           }
 
           $samFiles = @(Get-ChildItem -Path $samStage -Recurse -File -ErrorAction SilentlyContinue)
@@ -874,6 +1096,52 @@ jobs:
             $ghaCount = (Get-ChildItem -Path $targetDir -File -Filter *.gha -ErrorAction SilentlyContinue | Measure-Object).Count
             $hasRevitLoader = Test-Path (Join-Path $targetDir 'SAM.Revit.UI.dll')
             Write-Host "Revit $year staged: DLL=$dllCount, GHA=$ghaCount, Loader=$hasRevitLoader"
+          }
+
+          # -------------------------------------------------------------------
+          # Assert each year's payload was actually built for THAT year.
+          #
+          # File counts alone cannot show this: most of a year folder is
+          # year-agnostic SAM DLLs, so a payload assembled from the wrong year
+          # has the same count as a correct one. Before per-year snapshots
+          # existed, "Revit 2027" was staged from whatever built last and still
+          # reported a plausible DLL count with Loader=True.
+          #
+          # The TargetFramework attribute is the thing that actually differs:
+          # Revit 2025/2026 are net8.0-windows, Revit 2027 is net10.0-windows.
+          # Shipping a net10 assembly to Revit 2025 (or vice versa) produces an
+          # add-in that cannot load at all, so this is a hard failure.
+          # -------------------------------------------------------------------
+          $expectedTfm = @{ '2025' = 'v8.0'; '2026' = 'v8.0'; '2027' = 'v10.0' }
+          $tfmProbe = 'SAM.Analytical.Revit.UI.dll'
+          $tfmFailures = @()
+
+          foreach ($year in $revitYears) {
+            $probePath = Join-Path (Join-Path $samStage ("Revit $year")) $tfmProbe
+            if (-not (Test-Path $probePath)) {
+              $tfmFailures += "Revit ${year}: $tfmProbe missing from payload"
+              continue
+            }
+
+            $raw = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($probePath))
+            $m = [regex]::Match($raw, '\.NETCoreApp,Version=v(\d+\.\d+)')
+            if (-not $m.Success) {
+              $tfmFailures += "Revit ${year}: could not read TargetFramework from $tfmProbe"
+              continue
+            }
+
+            $found = 'v' + $m.Groups[1].Value
+            $want  = $expectedTfm[$year]
+            if ($found -ne $want) {
+              $tfmFailures += "Revit ${year}: expected $want but payload is $found"
+            } else {
+              Write-Host "Revit ${year} payload TargetFramework: .NETCoreApp $found (expected $want) OK"
+            }
+          }
+
+          if ($tfmFailures.Count -gt 0) {
+            $tfmFailures | ForEach-Object { Write-Host "PAYLOAD TFM ERROR: $_" }
+            throw "One or more Revit payloads were built for the wrong target framework."
           }
 
           # -------------------------------------------------------------------
@@ -1034,6 +1302,96 @@ jobs:
               throw 'Unclassified DLL drift detected and STRICT_UNCLASSIFIED_DRIFT=true.'
             }
           }
+
+      # Benchmark producers (roadmap S06): Run Simulation > Both runs benchmark-tas.exe and
+      # benchmark-openstudio.exe from beside SAM Analytical.exe. SAM Analytical is self-contained,
+      # so a framework-dependent apphost cannot start in its folder: the producers are published
+      # self-contained (win-x64) over the SAM assemblies built above and their own files staged.
+      # The gate checks they use the app's SAM assemblies and runtime host, carry this build's
+      # InformationalVersion (their samCommit then needs no SAM_COMMIT) and start from the payload.
+      # The H12 audit below also enforces their FileVersion/ProductVersion.
+      # See .github/scripts/benchmark-producers-payload.ps1.
+      - name: Stage Benchmark producers
+        shell: pwsh
+        env:
+          MSBUILDDISABLENODEREUSE: '1'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & (Join-Path (Get-Location) '.github\scripts\benchmark-producers-payload.ps1') -Mode Stage `
+            -PayloadRoot (Join-Path (Get-Location) 'SAM_Installer\build\SAM') `
+            -RepoRoot (Get-Location)
+          if ($LASTEXITCODE -ne 0) { throw "Benchmark producers staging failed - see the log above." }
+
+      - name: Assert Benchmark producers payload
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & (Join-Path (Get-Location) '.github\scripts\benchmark-producers-payload.ps1') -Mode Assert `
+            -PayloadRoot (Join-Path (Get-Location) 'SAM_Installer\build\SAM') `
+            -RepoRoot (Get-Location) `
+            -InformationalVersion $env:InformationalVersion
+          if ($LASTEXITCODE -ne 0) { throw "Benchmark producers payload gate failed - see the log above." }
+
+      # Space Assumptions PDF (SAM_UI#121): the reporting assemblies, PDFsharp-MigraDoc 6.2.0
+      # with every assembly they reference, the embedded Noto Sans fonts and both licences
+      # must be in the staged payload, with no second PDFsharp/MigraDoc outside the Revit
+      # year folders. See .github/scripts/assert-reporting-payload.ps1.
+      - name: Assert reporting/PDF payload
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & (Join-Path (Get-Location) '.github\scripts\assert-reporting-payload.ps1') `
+            -PayloadRoot (Join-Path (Get-Location) 'SAM_Installer\build\SAM')
+          if ($LASTEXITCODE -ne 0) { throw "Reporting/PDF payload gate failed - see the log above." }
+
+      # SAM-native optimisation (SAM_UI Simulate > Optimisation, RunNative): the current
+      # SAM.Analytical.Tas.GenOpt.dll must sit at the payload root, every staged SAM.Math.dll
+      # (root, Revit years, SAMdependencies, Rhino package) must be the SAM build's one, and the
+      # retired GenOpt.bat must not be staged. Reports only, never overwrites. See
+      # .github/scripts/assert-native-optimisation-payload.ps1.
+      - name: Assert native optimisation payload
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & (Join-Path (Get-Location) '.github\scripts\assert-native-optimisation-payload.ps1') `
+            -StageRoot (Join-Path (Get-Location) 'SAM_Installer\build') `
+            -RepoRoot (Get-Location)
+          if ($LASTEXITCODE -ne 0) { throw "Native optimisation payload gate failed - see the log above." }
+
+      # -----------------------------------------------------------------------
+      # H12 AUDIT: full-payload release-provenance check (not sampling).
+      #
+      # SAM-owned managed (.dll/.gha/.rhp from a pinned submodule) and SAM-owned
+      # native (SAM.Occt.Native.dll) must carry FileVersion=SAMVersion,
+      # ProductVersion=InformationalVersion. Third-party binaries keep their own
+      # upstream version and are reported, not enforced - except OpenCASCADE's own
+      # TK*.dll runtime, which must match the pinned OCCT SDK version. See
+      # .github/scripts/audit-payload-versions.ps1 and RELEASE_VALIDATION.md.
+      # -----------------------------------------------------------------------
+      - name: Audit payload versions (H12)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & (Join-Path (Get-Location) '.github\scripts\audit-payload-versions.ps1') `
+            -PayloadRoot (Join-Path (Get-Location) 'SAM_Installer\build\SAM') `
+            -RepoRoot (Get-Location) `
+            -SAMVersion $env:SAMVersion `
+            -InformationalVersion $env:InformationalVersion `
+            -OcctSdkRoot 'C:\OCCT' `
+            -Enforce `
+            -ReportPath 'h12-audit-report.md' `
+            -CsvPath 'h12-audit-report.csv'
+          if ($LASTEXITCODE -ne 0) { throw "H12 payload audit failed - see h12-audit-report.md." }
+
+      - name: Upload H12 audit report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: h12-audit-report
+          path: |
+            h12-audit-report.md
+            h12-audit-report.csv
+          if-no-files-found: warn
 
       - name: Install Inno Setup
         shell: pwsh

@@ -40,7 +40,6 @@ Name: "{userappdata}\Grasshopper\Libraries-Inside-Revit-2026"
 Name: "{userappdata}\Grasshopper\Libraries-Inside-Revit-2027"
 
 ; Rhino package caches
-Name: "{userappdata}\McNeel\Rhinoceros\packages\7.0\SAM"
 Name: "{userappdata}\McNeel\Rhinoceros\packages\8.0\SAM"
 Name: "{userappdata}\McNeel\Rhinoceros\packages\9.0\SAM"
 
@@ -55,7 +54,6 @@ Source: "build\SAM\*";                 DestDir: "{userappdata}\SAM";            
 ; ---------- Third-party licences (OCCT LGPL-2.1 + exception; required because the OCCT TK*.dll runtime is bundled) ----------
 Source: "licenses\OCCT\*";             DestDir: "{userappdata}\SAM\licenses\OCCT";                  Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "build\SAMdependencies\*";     DestDir: "{userappdata}\SAM\SAMdependencies";                Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
-Source: "build\SAM_Rhino_UI\*";        DestDir: "{userappdata}\McNeel\Rhinoceros\packages\7.0\SAM"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
 Source: "build\SAM_Rhino_UI\*";        DestDir: "{userappdata}\McNeel\Rhinoceros\packages\8.0\SAM"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
 Source: "build\SAM_Rhino_UI\*";        DestDir: "{userappdata}\McNeel\Rhinoceros\packages\9.0\SAM"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
 
@@ -80,44 +78,53 @@ Source: "build\Rhino.Inside\Revit 2026\RhinoInside.Revit.GH.dll"; DestDir: "{use
 Source: "build\Rhino.Inside\Revit 2027\*";               Excludes: "RhinoInside.Revit.GH.dll"; DestDir: "{userappdata}\Autodesk\Revit\Addins\2027\RhinoInside.Revit"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
 Source: "build\Rhino.Inside\Revit 2027\RhinoInside.Revit.GH.dll"; DestDir: "{userappdata}\Autodesk\Revit\Addins\2027\RhinoInside.Revit"; DestName: "RhinoInside.Revit.GH.gha"; Flags: ignoreversion skipifsourcedoesntexist
 
+[InstallDelete]
+; Retired Java GenOpt route (SAM_Tas f4daf33): the SAM-native optimiser no longer reads these.
+; Earlier installers shipped them and Inno never removes files that left the payload, so an
+; upgrade deletes exactly these two installer-managed copies. Exact paths only: the other
+; GenOpt sample resources stay, no other config.txt is touched, and the Documents\SAM mirror
+; (user data) is deliberately left alone.
+Type: files; Name: "{userappdata}\SAM\resources\Analytical\Tas\GenOpt\GenOpt.bat"
+Type: files; Name: "{userappdata}\SAM\resources\Analytical\Tas\GenOpt\config.txt"
+
 [Run]
 Filename: "{userappdata}\SAM\SAMdependencies\install.bat"; WorkingDir: "{userappdata}\SAM\SAMdependencies"; Flags: runascurrentuser runhidden; Check: FileExists(ExpandConstant('{userappdata}\SAM\SAMdependencies\install.bat'))
 
 [UninstallDelete]
+; Core payload tree (also covers the per-Revit-year folders and the .gha copies
+; TryCopyToGha makes inside them).
 Type: filesandordirs; Name: "{userappdata}\SAM"
+; ----------------------------------------------------------------------
+; Artefacts created by [Code]/[Run] at install time - Inno does NOT track
+; these, so they need explicit entries:
+; CreateStandaloneGhLink:
+Type: files; Name: "{userappdata}\Grasshopper\Libraries\SAM.ghlink"
+; CreateRevitGhLink (per Revit year). The Libraries-Inside-Revit folder is a
+; shared Grasshopper location - remove it only if nothing else uses it.
+Type: files; Name: "{userappdata}\Grasshopper\Libraries-Inside-Revit-2025\SAM_Revit.ghlink"
+Type: files; Name: "{userappdata}\Grasshopper\Libraries-Inside-Revit-2026\SAM_Revit.ghlink"
+Type: files; Name: "{userappdata}\Grasshopper\Libraries-Inside-Revit-2027\SAM_Revit.ghlink"
+Type: dirifempty; Name: "{userappdata}\Grasshopper\Libraries-Inside-Revit-2025"
+Type: dirifempty; Name: "{userappdata}\Grasshopper\Libraries-Inside-Revit-2026"
+Type: dirifempty; Name: "{userappdata}\Grasshopper\Libraries-Inside-Revit-2027"
+; CreateRevitAddin (per Revit year). Addins\<year> itself is shared with other
+; vendors' add-ins - never remove the folder, only our file.
+Type: files; Name: "{userappdata}\Autodesk\Revit\Addins\2025\SAM.addin"
+Type: files; Name: "{userappdata}\Autodesk\Revit\Addins\2026\SAM.addin"
+Type: files; Name: "{userappdata}\Autodesk\Revit\Addins\2027\SAM.addin"
+; RhinoInside.Revit payload dir: its contents are [Files]-tracked and removed
+; automatically; drop the dir only if empty (Rhino.Inside may have dropped its
+; own runtime files there - those are not ours and stay).
+Type: dirifempty; Name: "{userappdata}\Autodesk\Revit\Addins\2025\RhinoInside.Revit"
+Type: dirifempty; Name: "{userappdata}\Autodesk\Revit\Addins\2026\RhinoInside.Revit"
+Type: dirifempty; Name: "{userappdata}\Autodesk\Revit\Addins\2027\RhinoInside.Revit"
+; SAMdependencies\install.bat ([Run]) xcopies these into Grasshopper\Libraries:
+Type: files; Name: "{userappdata}\Grasshopper\Libraries\Sunglasses.gha"
+Type: files; Name: "{userappdata}\Grasshopper\Libraries\FalseStartToggle.gha"
+; Intentionally retained: {userdocs}\SAM - user documents (settings, libraries,
+; projects). An uninstaller must not delete user data.
 
 [Code]
-procedure AppendGhPathIfExists(var Content: string; const Path: string);
-begin
-  if FileExists(Path) then
-    Content := Content + Path + #13#10;
-end;
-
-procedure CreateSamGhLink;
-var
-  GhDir, SamDir, Content: string;
-begin
-  GhDir := ExpandConstant('{userappdata}\Grasshopper\Libraries\');
-  SamDir := ExpandConstant('{userappdata}\SAM\');
-  if not DirExists(GhDir) then
-    ForceDirectories(GhDir);
-
-  Content := '#Order of files is important' + #13#10;
-  AppendGhPathIfExists(Content, SamDir + 'SAM.Core.Grasshopper.gha');
-  AppendGhPathIfExists(Content, SamDir + 'SAM.Architectural.Grasshopper.gha');
-  AppendGhPathIfExists(Content, SamDir + 'SAM.Analytical.Grasshopper.gha');
-  AppendGhPathIfExists(Content, SamDir + 'SAM.Geometry.Grasshopper.gha');
-  AppendGhPathIfExists(Content, SamDir + 'SAM.Math.Grasshopper.gha');
-  AppendGhPathIfExists(Content, SamDir + 'SAM.Weather.Grasshopper.gha');
-  AppendGhPathIfExists(Content, SamDir + 'SAM.Core.Mollier.UI.Grasshopper.gha');
-  AppendGhPathIfExists(Content, SamDir + 'SAM.Analytical.UI.Grasshopper.gha');
-  AppendGhPathIfExists(Content, SamDir + 'SAM.Analytical.UI.WPF.Grasshopper.gha');
-  AppendGhPathIfExists(Content, SamDir + 'SAM.Weather.UI.Grasshopper.gha');
-
-  SaveStringToFile(GhDir + 'SAM.ghlink', Content, False);
-end;
-
-
 procedure CreateStandaloneGhLink;
 var
   GhDir, SamDir, Content: string;
@@ -134,6 +141,19 @@ begin
     Content := Content + SamDir + 'SAM.Architectural.Grasshopper.gha' + #13#10;
   if FileExists(SamDir + 'SAM.Analytical.Grasshopper.gha') then
     Content := Content + SamDir + 'SAM.Analytical.Grasshopper.gha' + #13#10;
+  // TAS Grasshopper components (registered after the core SAM GHAs they build on).
+  if FileExists(SamDir + 'SAM.Core.Grasshopper.Tas.gha') then
+    Content := Content + SamDir + 'SAM.Core.Grasshopper.Tas.gha' + #13#10;
+  if FileExists(SamDir + 'SAM.Analytical.Grasshopper.Tas.gha') then
+    Content := Content + SamDir + 'SAM.Analytical.Grasshopper.Tas.gha' + #13#10;
+  if FileExists(SamDir + 'SAM.Weather.Grasshopper.Tas.gha') then
+    Content := Content + SamDir + 'SAM.Weather.Grasshopper.Tas.gha' + #13#10;
+  if FileExists(SamDir + 'SAM.Core.Grasshopper.Tas.UKBR.gha') then
+    Content := Content + SamDir + 'SAM.Core.Grasshopper.Tas.UKBR.gha' + #13#10;
+  if FileExists(SamDir + 'SAM.Analytical.Grasshopper.Tas.GenOpt.gha') then
+    Content := Content + SamDir + 'SAM.Analytical.Grasshopper.Tas.GenOpt.gha' + #13#10;
+  if FileExists(SamDir + 'SAM.Analytical.Grasshopper.Tas.TPD.gha') then
+    Content := Content + SamDir + 'SAM.Analytical.Grasshopper.Tas.TPD.gha' + #13#10;
   // OCCT Grasshopper components (registered after the core SAM GHAs they build on).
   if FileExists(SamDir + 'SAM.Core.Grasshopper.OCCT.gha') then
     Content := Content + SamDir + 'SAM.Core.Grasshopper.OCCT.gha' + #13#10;
