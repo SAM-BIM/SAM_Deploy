@@ -4,6 +4,14 @@ Last updated: 2026-12-29. Active quarter: `sow/2027-Q1`. Frozen quarter: `sow/20
 
 This file starts the 2027-Q1 record. It does not repeat Q4 history: read the frozen Q4 record with `git show eec57f152e6daf03414a24309b392e88a0426320:PROJECT_PROGRESS.md`.
 
+## Closeout: SAM_Deploy#70 (2027-Q1 bootstrap) - 2026-12-29
+
+- **PR/status:** [SAM_Deploy#70](https://github.com/SAM-BIM/SAM_Deploy/pull/70) merged into `sow/2027-Q1` at `1698f064fd1aecb2205ad653b13f9d287274119f` on 2026-12-29, on the owner's instruction.
+- **Work:** agent files restored from Q4 with 2027-Q1 references (stale Q4 wording corrected before merge), progress record started, 45 deferred internal files removed (lists in the PR). `.gitmodules` tracks `sow/2027-Q1`; gitlink pins unchanged.
+- **Validation:** PR checks passed; no workflow ran on the merge.
+- **Remaining gaps:** no review was posted. Removed files remain on `sow/2026-Q4`.
+- **Follow-up:** keep `sow/2027-Q1` open until the end of March 2027, then release to `master` through `release/2027-Q1` without the internal agent files.
+
 ## Frozen Q4 reference
 
 - Frozen branch: `sow/2026-Q4` at `eec57f152e6daf03414a24309b392e88a0426320`. Do not commit to it, except a post-merge docs-only closeout the owner has approved.
