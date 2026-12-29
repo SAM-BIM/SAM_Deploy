@@ -14,12 +14,10 @@ Do not rely on previous conversation memory.
   deploy SHA `1bee804f`). Do not commit to, rebase, rename, archive or delete it.
 - `master` is the product line. It does not carry `AGENTS.md` or `PROJECT_PROGRESS.md`; these internal files live on
   `sow/*` branches only. Never merge or restore them onto `master`.
-- **SAM_Deploy is the special case.** `master` is still the older Q2 line and must NOT be used as a base.
-  `sow/2027-Q1` was cut from the released Q3 tag `v20261006.1` (`1bee804f`), not from `master`.
-  Do not move or rewrite `master`, tag `v20261006.1`, its release asset, or the Q3 release notes.
-- `.gitmodules` on this branch tracks `branch = sow/2027-Q1`. The gitlink SHA pins were deliberately left at the final
-  Q3 product SHAs at bootstrap. Never run a blind `git submodule update --remote`; move gitlinks only as an explicit,
-  reviewed bump when the corresponding Q4 product work is ready to ship.
+- Do not move or rewrite `master`, any release tag, release asset or release notes without explicit owner approval.
+- `.gitmodules` on this branch tracks `branch = sow/2027-Q1`. The gitlink SHA pins were left at the 2026-Q4 release
+  pins at bootstrap. Never run a blind `git submodule update --remote`; move gitlinks only as an explicit,
+  reviewed bump when the corresponding Q1 product work is ready to ship.
 - Installer builds, tags, GitHub Releases, release assets and deployments are release work and need
   explicit owner approval; follow `RELEASE_VALIDATION.md` (validation runs use `publish_release=false`).
   Merging an ordinary PR never authorizes a release, tag, deployment or publication.
@@ -32,7 +30,7 @@ Before making significant changes:
 
 1. Read this `AGENTS.md`.
 2. Inspect the headings in `PROJECT_PROGRESS.md`, then read the latest
-   dated Q4 closeout and the sections relevant to this task. Read the
+   dated closeout and the sections relevant to this task. Read the
    record document and live description of any PR you are continuing.
 3. Understand the relevant existing code, architecture, tests, and conventions.
 4. Review the current Git branch and working tree; preserve existing local changes.
@@ -63,21 +61,21 @@ Avoid unrelated refactoring unless it is required for the task.
 Release, product promotion, quarter freeze and quarter bootstrap each need
 explicit owner approval; none is implied by merging an ordinary PR.
 
-- Promote approved Q4 product changes through a reviewed release PR. A normal
+- Promote approved Q1 product changes through a reviewed release PR. A normal
   merge includes internal files: prepare and verify the promotion tree excludes
   `AGENTS.md`, `PROJECT_PROGRESS.md`, `CLAUDE.md` and the internal continuity
-  records (`AGENT_CONTINUITY_*_Q4.md`).
+  records (`AGENT_CONTINUITY_*.md`).
   Classify other documentation separately; retain product documentation
   selected for release.
-- Complete known-SHA Q4 closeouts before freezing `sow/2026-Q4`. The release-promotion
-  PR's closeout belongs on the outgoing `sow/2026-Q4`, never on `master`, although
+- Complete known-SHA Q1 closeouts before freezing `sow/2027-Q1`. The release-promotion
+  PR's closeout belongs on the outgoing `sow/2027-Q1`, never on `master`, although
   `master` is that PR's base. Preserve the frozen branch as the quarter's record:
   no commits, rebase, rename, archive or deletion.
-- Create `sow/2027-Q1` from the owner-approved promoted product baseline. Carry
-  forward useful shared instructions and the Claude import onto Q1 only; update
+- Create the next `sow/YYYY-Qn` branch from the owner-approved promoted product baseline. Carry
+  forward useful shared instructions and the Claude import onto the new quarter only; update
   the active/frozen quarter references and carry unresolved work with evidence.
-- Initialize a concise Q1 progress record only as an explicitly authorized
-  quarter-bootstrap operation, referencing the frozen Q4 commit for history.
+- Initialize a concise progress record for the new quarter only as an explicitly authorized
+  quarter-bootstrap operation, referencing the frozen outgoing commit for history.
   This does not widen the ordinary post-merge-only progress-closeout exception.
   These steps describe future release work; they are not authorized by this file.
 
@@ -176,7 +174,7 @@ fails, preserve the branch and report why. Never force deletion of unmerged work
 
 Dependency resolution: downstream CI may select a dependency branch by PR
 branch name before falling back to `sow/2027-Q1`. Inspect that resolution. When
-a merged task branch would shadow Q4, clean it up first, then rerun downstream
+a merged task branch would shadow the quarter branch, clean it up first, then rerun downstream
 CI and verify in the logs that the intended merged dependency was selected.
 
 This covers only the current task's branches. Older unrelated leftovers need
