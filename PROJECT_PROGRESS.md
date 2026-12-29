@@ -1,5 +1,15 @@
 # Project Progress - SAM_Deploy (2026-Q4)
 
+## Q4 release merged into master (SAM_Deploy#69) - 2026-12-29
+
+- **PR/status:** [SAM_Deploy#69](https://github.com/SAM-BIM/SAM_Deploy/pull/69) merged into `master` at `5a4d884cc8f959a1c85cd5b8e2d9a5f0caf23394` on 2026-12-29.
+- **Work:** promoted `release/2026-Q4` (`869c3f08d731595cdd2a66c2932c6a5b312b94ab`) into `master` with a merge commit. The merge tree equals the release tree.
+- **Before the release:** [SAM_Deploy#68](https://github.com/SAM-BIM/SAM_Deploy/pull/68) merged into `sow/2026-Q4` at `5aa284242d0ef1e6bf8c9681819c35194abfd72d` (nine submodule pins moved forward to the Q4 tips). All 24 pins matched the Q4 tips when #69 merged; the docs-only closeout commits written afterwards leave some pins behind those tips.
+- **Decisions:** the release branch is `sow/2026-Q4` without the internal agent and continuity files; other internal-looking documentation is retained, and non-essential documentation housekeeping is deferred to Q1 (owner, 2026-12-29).
+- **Validation:** no workflow ran on the push to `master`.
+- **Remaining gaps:** Not done, as instructed: installer, tags, publication, deployment, quarter freeze, Q1 bootstrap. `sow/2026-Q4` and `release/2026-Q4` are kept. The installer was not built from `master`.
+- **Follow-up:** none for this merge. Installer, tags and publication remain a separate owner decision.
+
 ## S06 installed smoke candidate closeout (SAM_Deploy#66) - 2026-10-20
 
 **Status:** SAM-BIM/SAM_Deploy#66 merged into `sow/2026-Q4` as `1657bb53c7b1d1a82f0c5d9c57c7d7a02705cd31`.
