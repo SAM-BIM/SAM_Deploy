@@ -86,6 +86,17 @@ Source: "build\Rhino.Inside\Revit 2027\RhinoInside.Revit.GH.dll"; DestDir: "{use
 ; (user data) is deliberately left alone.
 Type: files; Name: "{userappdata}\SAM\resources\Analytical\Tas\GenOpt\GenOpt.bat"
 Type: files; Name: "{userappdata}\SAM\resources\Analytical\Tas\GenOpt\config.txt"
+; NetOffice in the Rhino package stops both SAM plug-ins loading in Rhino 9 (.NET Framework
+; only). Earlier installers shipped it, so an upgrade deletes exactly these copies from the two
+; Rhino package folders. The copies in {userappdata}\SAM, used by Grasshopper, are kept.
+Type: files; Name: "{userappdata}\McNeel\Rhinoceros\packages\8.0\SAM\1.0.0\NetOffice.dll"
+Type: files; Name: "{userappdata}\McNeel\Rhinoceros\packages\8.0\SAM\1.0.0\ExcelApi.dll"
+Type: files; Name: "{userappdata}\McNeel\Rhinoceros\packages\8.0\SAM\1.0.0\OfficeApi.dll"
+Type: files; Name: "{userappdata}\McNeel\Rhinoceros\packages\8.0\SAM\1.0.0\VBIDEApi.dll"
+Type: files; Name: "{userappdata}\McNeel\Rhinoceros\packages\9.0\SAM\1.0.0\NetOffice.dll"
+Type: files; Name: "{userappdata}\McNeel\Rhinoceros\packages\9.0\SAM\1.0.0\ExcelApi.dll"
+Type: files; Name: "{userappdata}\McNeel\Rhinoceros\packages\9.0\SAM\1.0.0\OfficeApi.dll"
+Type: files; Name: "{userappdata}\McNeel\Rhinoceros\packages\9.0\SAM\1.0.0\VBIDEApi.dll"
 
 [Run]
 Filename: "{userappdata}\SAM\SAMdependencies\install.bat"; WorkingDir: "{userappdata}\SAM\SAMdependencies"; Flags: runascurrentuser runhidden; Check: FileExists(ExpandConstant('{userappdata}\SAM\SAMdependencies\install.bat'))

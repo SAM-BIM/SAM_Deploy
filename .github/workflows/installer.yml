@@ -1057,11 +1057,18 @@ jobs:
             throw "stdole.dll must not be packaged with SAM_Rhino_UI (breaks the Rhino 8/9 .NET compatibility check) - found at $($stdole.FullName)"
           }
 
+          # NetOffice is .NET Framework 4.6.2 only: Rhino 9 rejects both plug-ins if it ships.
+          $netOffice = @($stagedRhinoFiles | Where-Object { $_.Name -in 'NetOffice.dll', 'ExcelApi.dll', 'OfficeApi.dll', 'VBIDEApi.dll' })
+          if ($netOffice.Count -gt 0) {
+            throw "NetOffice assemblies must not be packaged with SAM_Rhino_UI (breaks the Rhino 9 .NET compatibility check) - found: $($netOffice.FullName -join ', ')"
+          }
+
           Write-Host "Rhino package staging assertions:"
           Write-Host "  manifest.txt         : OK (selects $manifestSelectedVersion)"
           Write-Host "  $yakVersionDir : OK ($($stagedRhinoFiles.Count) file(s))"
           foreach ($rhp in $requiredRhp) { Write-Host "  $rhp : OK" }
           Write-Host "  stdole.dll            : absent (OK)"
+          Write-Host "  NetOffice assemblies  : absent (OK)"
           Write-Host "  Rhino 7 staging path  : not used (OK) - single canonical root shared by 8.0 and 9.0"
           Write-Host "Staged Rhino package inventory:"
           $stagedRhinoFiles | Sort-Object FullName | ForEach-Object {
