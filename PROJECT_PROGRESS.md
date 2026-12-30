@@ -1,8 +1,16 @@
 # Project progress: SAM_Deploy (2027-Q1)
 
-Last updated: 2026-12-29. Active quarter: `sow/2027-Q1`. Frozen quarter: `sow/2026-Q4`.
+Last updated: 2026-12-30. Active quarter: `sow/2027-Q1`. Frozen quarter: `sow/2026-Q4`.
 
 This file starts the 2027-Q1 record. It does not repeat Q4 history: read the frozen Q4 record with `git show eec57f152e6daf03414a24309b392e88a0426320:PROJECT_PROGRESS.md`.
+
+## Closeout: SAM_Deploy#72 (2027-Q1 pins for the test installer) - 2026-12-30
+
+- **PR/status:** [SAM_Deploy#72](https://github.com/SAM-BIM/SAM_Deploy/pull/72) merged into `sow/2027-Q1` at `a2eebcd2cdfe43be0e92e7ff2700cc3b2e3bc912` on the owner's instruction. Final head `642808e3c7911dcf18464329fefea5994d6fbe1f` (test record only); installer built and tested from `e3c3c4e1d0a08446a45db0c67ae254bd752ac4ad`.
+- **Work:** pins moved: `SAM` `2aa8499e`, `SAM_UI` `6d1e769e`, `SAM_Mollier` `1457de17`, `SAM_Tas` `251fee82`. These close the Grasshopper loading error and the missing `PrintRDS` template listed under #71, and the hidden Tas default files.
+- **Validation:** PR check passed at the final head. Unpublished build `v20261230.2` ([run 52821193848](https://github.com/SAM-BIM/SAM_Deploy/actions/runs/52821193848)) passed; every test that can run on the owner's machine passed. Details: `AGENT_CONTINUITY_Q1_TEST_BUMP.md`.
+- **Not tested:** Revit, a brand-new PC, `PrintRDS` with a physical printer. The installer is unsigned.
+- **Next:** owner decides when to promote to `master` and publish. The release workflow builds a new exe, which needs its own install and Rhino loading check. No tag or release exists for these builds.
 
 ## Closeout: SAM_Deploy#71 (Rhino 9 plug-in load failure) - 2026-12-30
 
@@ -29,7 +37,7 @@ This file starts the 2027-Q1 record. It does not repeat Q4 history: read the fro
 ## Unfinished work carried into 2027-Q1
 
 - No installer, tag or publication has been made for Q4. The installer is not built from `master`.
-- Submodule pins still equal the Q4 tips. The bump to 2027-Q1 tips is a separate step (owner decides when).
+- `SAM`, `SAM_UI`, `SAM_Mollier`, `SAM_Tas` (#72) and `SAM_Rhino_UI` (#71) are pinned to 2027-Q1 commits. The other submodule pins still equal the Q4 tips.
 - `.gitmodules` now tracks `sow/2027-Q1` for all 24 submodules.
 
 ## Log
